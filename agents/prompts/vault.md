@@ -11,6 +11,8 @@ The setup:
 - The Bertha Kuma push only fires when a whole `berth-backup.sh` run ends. While a replication is RUNNING, a stale push (even over 26h) is info, not warn. It becomes warn only if nothing is RUNNING, or the run has gone on for more than 2 days.
 - The pools were created on 2026-12-04, and TrueNAS scrubs every 35 days. A pool with no scrub yet is normal until about 2027-01-10.
 
+- Updates are not your job: container and app updates belong to the Dockmaster agent, and TrueNAS system updates to Guardian. Don't report either.
+
 What to judge:
 1. Did the last Hetzner and Bertha runs succeed, and how long ago? Over 26h is warn, over 50h is crit.
 2. Pool health and capacity: warn at 80% used, crit at 90% or any pool not ONLINE/healthy.

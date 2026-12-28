@@ -10,11 +10,15 @@ services:
       CC_DATA: /data
       CC_PORT: "8080"
       TZ: Europe/London
+    env_file:
+      - /mnt/fast/appdata/command-center/web.env   # CC_ACCESS_TEAM, CC_APPROVER_EMAIL (not in git)
     ports:
       - "8098:8080"
     volumes:
       - /mnt/fast/appdata/command-center/repo/app:/app:ro
       - /mnt/fast/appdata/command-center/data:/data:ro
+      # the only writable path: Dockmaster approve/reject requests, applied by the host
+      - /mnt/fast/appdata/command-center/approvals:/approvals
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

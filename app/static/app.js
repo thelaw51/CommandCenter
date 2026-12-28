@@ -58,9 +58,12 @@ function issues(d) {
   for (const c of arr(d.containers)) if (!RUNNING.has(c.status)) out.push({ rank: 1, src: "Docker", what: `<b>${esc(c.name)}</b> is ${esc(c.status)}`, sev: "Stopped", href: appHref("Dozzle"), go: "Dozzle" });
   for (const r of Object.values(d.reports || {})) {
     for (const f of arr(r.findings)) {
-      if (f.severity === "info") continue;
+      if (f.severity === "info" || f.proposal) continue;
       out.push({ rank: f.severity === "crit" ? 0 : 1, src: `${esc(r.title)} report`, what: `<b>${esc(f.title)}</b>`, more: f.suggestion, sev: f.severity === "crit" ? "Critical" : "Review", minor: f.severity !== "crit", report: r.agent });
     }
+  }
+  for (const p of arr(d.proposals)) {
+    if (p.state === "pending") out.push({ rank: 1, src: "Dockmaster", what: `<b>${esc(p.app)}</b> update ${esc(verText(p))} needs your approval`, more: arr(p.reasons).join("; "), sev: "Approve?", href: "#updates", go: "Review" });
   }
   if (st.generated_at && Date.now() / 1000 - st.generated_at > 900) out.push({ rank: 1, src: "Collector", what: `<b>Host data is stale</b> (last collected ${ago(st.generated_at)})`, sev: "Stale" });
   if (d.glances && d.glances.error) out.push({ rank: 1, src: "Glances", what: "<b>Live system figures unavailable</b>", more: d.glances.error, sev: "No data" });
@@ -88,7 +91,7 @@ function renderHead(d, list) {
   const ol = $("#attention");
   ol.classList.toggle("clear", !list.length);
   ol.innerHTML = list.length
-    ? list.slice(0, 8).map((i) => `<li><span class="src">${i.src}</span><span class="what">${i.what}${i.more ? ` <span>— ${esc(clip(i.more, 200))}</span>` : ""}</span><span class="sev ${i.minor ? "minor" : ""}">${esc(i.sev)}</span>${i.report ? `<a class="go" href="#report-${esc(i.report)}" data-report="${esc(i.report)}">Report</a>` : i.href && safeHref(i.href) ? `<a class="go" href="${esc(i.href)}" target="_blank" rel="noopener">${esc(i.go || "Open")} ↗</a>` : `<span></span>`}</li>`).join("") +
+    ? list.slice(0, 8).map((i) => `<li><span class="src">${i.src}</span><span class="what">${i.what}${i.more ? ` <span>— ${esc(clip(i.more, 200))}</span>` : ""}</span><span class="sev ${i.minor ? "minor" : ""}">${esc(i.sev)}</span>${i.report ? `<a class="go" href="#report-${esc(i.report)}" data-report="${esc(i.report)}">Report</a>` : i.href === "#updates" ? `<a class="go" href="#updates">${esc(i.go)}</a>` : i.href && safeHref(i.href) ? `<a class="go" href="${esc(i.href)}" target="_blank" rel="noopener">${esc(i.go || "Open")} ↗</a>` : `<span></span>`}</li>`).join("") +
       (list.length > 8 ? `<li><span class="src"></span><span class="what"><span>and ${list.length - 8} more</span></span><span></span><span></span></li>` : "")
     : `<li>${plural(mons.length, "monitor", "monitors")} up, backups current, no open findings.</li>`;
 }
@@ -165,6 +168,49 @@ function renderBackups(d) {
   $("#backups").innerHTML = rows.join("");
 }
 
+const verText = (p) => arr(p.images).filter((i) => i.old_version !== i.new_version).map((i) => `${i.old_version || "?"} → ${i.new_version || "?"}`).join(", ") || "rebuild, same version";
+const STATE_TXT = { pending: "Waiting for you", approved: "Approved, applying soon", applying: "Updating now", done: "Updated", auto: "Updating tonight", rejected: "Rejected", rolled_back: "Failed, rolled back", rollback_failed: "Failed, rollback failed", failed: "Failed", superseded: "Replaced by a newer version" };
+let canApprove = null;
+
+function renderUpdates(d) {
+  const ps = arr(d.proposals);
+  const pend = ps.filter((p) => p.state === "pending"), rest = ps.filter((p) => p.state !== "pending");
+  const note = canApprove === false ? `<p class="planned">To approve, open <a href="https://dashboard.joe-local.com/#updates">dashboard.joe-local.com</a> (signed in through Cloudflare Access).</p>` : "";
+  const card = (p) => {
+    const bad = /failed|rolled/.test(p.state);
+    const btns = p.state === "pending" && !p.queued
+      ? `<div class="btns"><button class="approve" data-id="${esc(p.id)}" data-act="approve" ${canApprove ? "" : "disabled"}>Approve update</button><button data-id="${esc(p.id)}" data-act="reject" ${canApprove ? "" : "disabled"}>Reject</button></div>`
+      : p.queued ? `<p class="planned">Decision sent; the host applies it within 5 minutes.</p>` : "";
+    const notes = arr(p.images).map((i) => i.notes_url).find((u) => safeHref(u));
+    return `<div class="upd ${p.state === "pending" ? "pending" : ""} ${bad ? "bad" : ""}">
+      <div class="row1"><span class="t">${esc(p.app)}</span><span class="r ${bad ? "red" : ""}">${esc(STATE_TXT[p.state] || p.state)}</span></div>
+      <div class="v">${esc(verText(p))}${p.risk ? ` · ${esc(p.risk)} risk` : ""}</div>
+      ${p.state === "pending" ? `<ul class="why">${arr(p.reasons).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+      ${p.summary ? `<p class="sum">${esc(p.summary)}</p>` : ""}
+      ${p.watch && p.state === "pending" ? `<p class="sum"><b>After updating, check:</b> ${esc(p.watch)}</p>` : ""}
+      ${p.result && p.state !== "pending" ? `<p class="sum">${esc(clip(p.result, 220))}</p>` : ""}
+      ${notes ? `<a class="notes" href="${esc(notes)}" target="_blank" rel="noopener">Release notes ↗</a>` : ""}
+      ${btns}</div>`;
+  };
+  const rep = (d.reports || {}).dockmaster;
+  const head = rep ? `<p class="planned">Last check ${ago(rep.finished)}: ${esc(rep.headline)}</p>` : `<p class="planned">First check runs tonight at 04:40.</p>`;
+  $("#updatesBody").innerHTML = head + (pend.length ? note + pend.map(card).join("") : "") + (rest.length ? `<h3 class="sub3">Recent</h3>` + rest.slice(0, 8).map(card).join("") : "");
+  $("#updNote").textContent = pend.length ? `${pend.length} waiting for approval` : "nothing waiting";
+}
+
+async function decide(btn) {
+  const all = btn.parentElement.querySelectorAll("button");
+  all.forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/proposal", { method: "POST", headers: { "Content-Type": "application/json", "X-CC-Action": "1" }, body: JSON.stringify({ id: btn.dataset.id, action: btn.dataset.act }) });
+    const j = await r.json();
+    btn.parentElement.outerHTML = `<p class="planned ${r.ok ? "" : "red"}">${esc(j.message || j.error || "Something went wrong")}</p>`;
+    if (r.ok) setTimeout(load, 1500);
+  } catch (e) {
+    all.forEach((b) => (b.disabled = false));
+  }
+}
+
 function renderAgents(d) {
   const reps = Object.values(d.reports || {});
   const html = reps.map((r) => {
@@ -179,7 +225,7 @@ function renderAgents(d) {
       ${fs.map((f) => `<div class="finding ${esc(f.severity)}"><div class="ft"><em>${esc({ crit: "Act now", warn: "Review", info: "Note" }[f.severity] || f.severity)}</em>${esc(f.title)}</div><div class="fd">${esc(f.detail)}</div><div class="fs">${esc(f.suggestion)}</div></div>`).join("")}
       <div class="runs">Last ${arr(r.history).length} runs ${runs}</div><div class="cost">${esc(cost)}</div></div></details>`;
   }).join("");
-  $("#agents").innerHTML = (html || `<p class="planned">No reports yet.</p>`) + `<p class="planned">Planned: containers and updates, maintenance, network health, runbooks.</p>`;
+  $("#agents").innerHTML = (html || `<p class="planned">No reports yet.</p>`) + `<p class="planned">Planned: maintenance, network health, runbooks.</p>`;
   document.querySelectorAll("details.agent").forEach((el) => el.addEventListener("toggle", () => { el.open ? openAgents.add(el.dataset.a) : openAgents.delete(el.dataset.a); }));
 }
 
@@ -223,7 +269,7 @@ function renderActivity(d) {
 function render() {
   if (!D) return;
   const list = issues(D);
-  for (const [fn, ...a] of [[renderGo], [renderHead, D, list], [renderFigs, D], [renderServices, D], [renderBackups, D], [renderAgents, D], [renderStorage, D], [renderContainers, D], [renderActivity, D]]) {
+  for (const [fn, ...a] of [[renderGo], [renderHead, D, list], [renderUpdates, D], [renderFigs, D], [renderServices, D], [renderBackups, D], [renderAgents, D], [renderStorage, D], [renderContainers, D], [renderActivity, D]]) {
     try { fn(...a); } catch (e) { console.error(fn.name, e); }
   }
 }
@@ -246,12 +292,18 @@ document.querySelectorAll("#ct th").forEach((th) => th.querySelector("button").a
 }));
 $("#showall").addEventListener("click", (e) => { const on = document.body.classList.toggle("all"); e.target.textContent = on ? "Show only problems" : "Show every service"; });
 document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (b) {
+    if (b.dataset.act === "approve" && !b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Confirm: update now"; return; }
+    return decide(b);
+  }
   const a = e.target.closest("a[data-report]");
   if (!a) return;
   const det = document.getElementById("report-" + a.dataset.report);
   if (det) { det.open = true; openAgents.add(a.dataset.report); }
 });
 $("#ctFilter").addEventListener("input", () => D && renderContainers(D));
+fetch("/api/whoami", { cache: "no-store" }).then((r) => r.json()).then((j) => { canApprove = !!j.can_approve; D && renderUpdates(D); }).catch(() => { canApprove = false; });
 load();
 setInterval(load, 15000);
 }

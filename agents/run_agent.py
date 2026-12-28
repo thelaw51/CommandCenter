@@ -148,6 +148,8 @@ GUARDIAN_CONTEXT = """Decisions Joe already made (don't report these as problems
 - paperless-mcp is protected by an Access app with managed OAuth (401 at the edge is correct).
 - Gitea open registration is already disabled. Homarr needs the Docker socket for its container widgets (known;
   a socket proxy is on the wish list). The Gitea runner needs the socket for CI jobs; only Joe's repos use it.
+- Container and app image updates belong to the Dockmaster agent, which checks and applies them nightly:
+  never report them. TrueNAS system (OS) updates are still yours to report.
 - Glances uses host networking on purpose. Kuma 'Cloudflare Access gate' monitors must be UP; they go DOWN if
   Access stops gating."""
 
@@ -238,7 +240,7 @@ def facts_guardian():
         "cloudflare_tunnel_hostnames": hosts,
         "public_probe": probe_hostnames(hosts) if isinstance(hosts, list) else hosts,
         "kuma_tunnel_and_access_monitors": kuma_db_monitors(r"tunnel|Access|Pocket ID|Vaultwarden"),
-        "apps": s.get("apps"),
+        "apps": [{"name": a.get("name"), "state": a.get("state")} for a in s.get("apps") or [] if isinstance(a, dict)],
         "context": GUARDIAN_CONTEXT,
     }
 

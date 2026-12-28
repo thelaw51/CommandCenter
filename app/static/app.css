@@ -83,7 +83,7 @@ a.svcl:hover span { text-decoration: underline; text-underline-offset: 3px; }
 }
 @media (max-width: 1499px) {
   .c2, .c3 { display: contents; }
-  .o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; }
+  .o0 { order: 0; } .o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; }
 }
 @media (min-width: 1500px) {
   .cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 2fr); }
@@ -167,6 +167,24 @@ details.agent .verdict.warn, details.agent .verdict.crit { color: var(--red); ba
 .runs i.crit { background: var(--red); }
 .cost { color: var(--faint); font-size: 13px; margin-top: 6px; }
 .planned { color: var(--dim); font-size: 14px; padding: 12px 0; }
+
+/* updates */
+.upd { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.upd.pending { border-left: 3px solid var(--amber); padding-left: 12px; }
+.upd.bad { border-left: 3px solid var(--red); padding-left: 12px; }
+.upd .row1 { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.upd .t { font-weight: 700; }
+.upd .r { color: var(--dim); font-size: 14px; }
+.upd .v { color: var(--dim); font-size: 14px; }
+.upd .why { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.upd .sum { font-size: 14px; margin-top: 6px; color: var(--dim); }
+.upd .sum b { color: var(--ink); font-weight: 600; }
+.upd a.notes { display: inline-block; font-size: 14px; margin-top: 6px; color: var(--ink); text-underline-offset: 3px; }
+.btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.btns button { font: inherit; font-size: 15px; font-weight: 600; min-height: 44px; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.btns button.approve { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btns button:disabled { opacity: .45; cursor: not-allowed; }
+.sub3 { font-size: 14px; color: var(--dim); font-weight: 600; margin: 16px 0 0; }
 
 /* activity */
 .activity { list-style: none; margin: 0; padding: 0; max-height: 640px; overflow-y: auto; }

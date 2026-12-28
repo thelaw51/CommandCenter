@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""Command Center web server. Read-only: it serves the dashboard and a JSON
-overview built from the host collector's state.json, the agents' reports, and
-live calls to Glances and Uptime Kuma. Standard library only.
+"""Command Center web server. It serves the dashboard and a JSON overview built
+from the host collector's state.json, the agents' reports, and live calls to
+Glances and Uptime Kuma. Standard library only.
+
+The one write action: approving or rejecting a Dockmaster update proposal.
+It is accepted only with a valid Cloudflare Access token (RS256, verified here
+against the team's published keys) for the configured approver email, and only
+writes a small request file to /approvals; the host applies it.
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 import threading
@@ -18,6 +26,10 @@ GLANCES = os.environ.get("CC_GLANCES", "http://192.168.0.100:8310/api/5")
 KUMA = os.environ.get("CC_KUMA", "http://192.168.0.100:3001")
 KUMA_SLUG = os.environ.get("CC_KUMA_SLUG", "homelab")
 PORT = int(os.environ.get("CC_PORT", "8080"))
+APPROVALS = Path(os.environ.get("CC_APPROVALS", "/approvals"))
+ACCESS_TEAM = os.environ.get("CC_ACCESS_TEAM", "").rstrip("/")      # https://<team>.cloudflareaccess.com
+APPROVER = os.environ.get("CC_APPROVER_EMAIL", "").strip().lower()
+SHA256_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 SAMPLE_EVERY = 15          # seconds between telemetry samples
 HISTORY = deque(maxlen=4 * 60 * 6)   # 6 hours at 15 s
 _cache = {}
@@ -97,6 +109,54 @@ def kuma():
     return groups
 
 
+def b64u(x):
+    return base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
+
+
+def access_keys():
+    return cached("access_keys", 3600, lambda: {k["kid"]: k for k in fetch(f"{ACCESS_TEAM}/cdn-cgi/access/certs")["keys"]})
+
+
+def access_email(token):
+    """Verify a Cloudflare Access JWT; return the approver email or None."""
+    if not (token and ACCESS_TEAM and APPROVER):
+        return None
+    try:
+        h64, p64, s64 = token.split(".")
+        head, claims, sig = json.loads(b64u(h64)), json.loads(b64u(p64)), b64u(s64)
+        if head.get("alg") != "RS256":
+            return None
+        keys = access_keys()
+        if isinstance(keys, dict) and "error" in keys:
+            return None
+        key = keys.get(head.get("kid"))
+        if not key:
+            return None
+        n, e = int.from_bytes(b64u(key["n"]), "big"), int.from_bytes(b64u(key["e"]), "big")
+        k = (n.bit_length() + 7) // 8
+        em = pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big")
+        t = SHA256_PREFIX + hashlib.sha256(f"{h64}.{p64}".encode()).digest()
+        want = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+        if not hmac.compare_digest(em, want):
+            return None
+        now = time.time()
+        if claims.get("iss") != ACCESS_TEAM or claims.get("exp", 0) < now or claims.get("nbf", 0) > now + 60:
+            return None
+        email = str(claims.get("email", "")).lower()
+        return email if email == APPROVER else None
+    except Exception:
+        return None
+
+
+def proposals():
+    p = read_json(DATA / "dockmaster" / "proposals.json") or {}
+    keep = [x for x in p.values() if x.get("state") in ("pending", "approved", "applying")
+            or time.time() - float(x.get("applied") or x.get("found") or 0) < 3 * 86400]
+    for x in keep:
+        x["queued"] = any(APPROVALS.glob(f"{x['id']}-*.json"))
+    return sorted(keep, key=lambda x: (x.get("state") != "pending", -float(x.get("found") or 0)))
+
+
 def read_json(p):
     try:
         return json.loads(p.read_text())
@@ -139,6 +199,7 @@ def overview():
         "containers": cached("containers", 20, containers),
         "kuma": cached("kuma", 20, kuma),
         "history": list(HISTORY),
+        "proposals": proposals(),
     }
 
 
@@ -173,6 +234,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"ok": age < 900, "state_age_s": int(age)}, 200 if age < 900 else 503)
         if path == "/api/overview":
             return self.send_json(overview())
+        if path == "/api/whoami":
+            email = access_email(self.headers.get("Cf-Access-Jwt-Assertion"))
+            return self.send_json({"can_approve": bool(email)})
         if path.startswith("/api/report/"):
             parts = path.split("/")
             if len(parts) == 5 and parts[3].isalnum() and parts[4].replace("-", "").replace(".json", "").isdigit():
@@ -183,7 +247,29 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        self.send_error(405)
+        if self.path != "/api/proposal" or self.headers.get("X-CC-Action") != "1" \
+                or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self.send_json({"error": "not allowed"}, 403)
+        email = access_email(self.headers.get("Cf-Access-Jwt-Assertion"))
+        if not email:
+            return self.send_json({"error": "Approvals only work at the dashboard's public address, signed in through Cloudflare Access."}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(n, 2048)))
+            pid, action = str(body.get("id", "")), body.get("action")
+        except Exception:
+            return self.send_json({"error": "bad request"}, 400)
+        if action not in ("approve", "reject") or not pid.isalnum():
+            return self.send_json({"error": "bad request"}, 400)
+        p = (read_json(DATA / "dockmaster" / "proposals.json") or {}).get(pid)
+        if not p or p.get("state") != "pending":
+            return self.send_json({"error": "That proposal is no longer waiting for a decision."}, 409)
+        req = {"id": pid, "action": action, "email": email, "at": time.time(),
+               "new_images": [i["new_image"] for i in p["images"]]}
+        f = APPROVALS / f"{pid}-{int(time.time())}.json"
+        f.write_text(json.dumps(req))
+        word = "Approved" if action == "approve" else "Rejected"
+        return self.send_json({"ok": True, "message": f"{word}. The host picks this up within 5 minutes."})
 
 
 if __name__ == "__main__":

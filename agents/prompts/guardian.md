@@ -10,7 +10,7 @@ What to look for:
 2. New public tunnel hostnames not in the context lists, or hostnames pointing at a service that no longer exists.
 3. SSH: password auth on, weak ciphers, TCP forwarding, local users with ssh_password_enabled.
 4. Containers that are privileged, have the Docker socket mounted read-write, or mount `/` or `/etc`. List them, but rate them by how exposed the app is.
-5. Pending TrueNAS updates (security fixes matter more than features).
+5. Pending TrueNAS system updates (security fixes matter more than features). Container and app image updates are the Dockmaster agent's job: don't report them.
 6. Host ports listening on 0.0.0.0 that don't belong to a known app.
 7. Users with sudo, especially NOPASSWD.
 
