@@ -1,0 +1,60 @@
+# Command Center
+
+A homelab operations dashboard for **edna** (TrueNAS SCALE), with a small fleet of AI agents that review the lab and write reports. It's modelled on the "Homelab Operations Assistant" idea, and built on the monitoring that already runs here (Uptime Kuma, Glances, ntfy, TrueNAS).
+
+**The agents are report-only by design.** Each one is a headless Claude run with **no tools, no MCP servers, no settings and no memory**. It sees only a bundle of facts gathered by read-only commands, and it returns JSON. Nothing in this repo changes the system.
+
+```
+        cron (host)                                   TrueNAS app "command-center"
+ ┌──────────────────────────┐                     ┌───────────────────────────────┐
+ │ collector/collect.py */5 │──► data/state.json ─►│ app/server.py  :8098          │
+ │  midclt, backup logs,    │                     │  + live Glances & Kuma APIs   │──► browser
+ │  ntfy cache, Bertha IPMI │                     │  dashboard (app/static)       │
+ └──────────────────────────┘                     └───────────────────────────────┘
+ ┌──────────────────────────┐      data/reports/<agent>/latest.json ▲
+ │ agents/run_agent.py X    │──────────────────────────────────────┘
+ │  facts → claude -p       │──► ntfy "homelab" (only when status ≠ ok and changed)
+ └──────────────────────────┘
+```
+
+## Agents
+
+| Agent | Role | Schedule | Facts it sees |
+|---|---|---|---|
+| Sentinel | Health | live | Uptime Kuma status page (no AI) |
+| **Vault** | Storage & backups | daily 09:47 | pools, snapshot and replication tasks, Hetzner and Bertha log tails, Kuma backup monitors, SMART, disk temperatures, storage box usage |
+| **Guardian** | Security review | Mondays 10:13 | SSH config, local users and sudo, listening ports, risky container settings, tunnel hostnames + an unauthenticated probe of each one (Access gated / app login / open / dead), Kuma tunnel and Access-gate monitors, pending updates |
+| Dockmaster, Caretaker, Netwatch, Archivist | planned | | |
+
+Each run costs about $0.04–0.10 (Sonnet) and takes 15–30 s. Reports are kept in `data/reports/<agent>/` (the last 60). The dashboard shows the latest one and the earlier runs.
+
+### Adding an agent
+1. Write `agents/prompts/<name>.md`: who it is, the setup, what to judge, and what is normal.
+2. Add a `facts_<name>()` function and an entry in `AGENTS` in `agents/run_agent.py`. Use read-only commands only.
+3. Run `python3 agents/run_agent.py <name> --dry-run` to see the facts, then run it for real.
+4. Add a TrueNAS cron job.
+
+## Layout on edna
+
+| Path | What |
+|---|---|
+| `/mnt/fast/appdata/command-center/repo` | this repo (git remote `github-command-center:thelaw51/CommandCenter`) |
+| `/mnt/fast/appdata/command-center/data` | `state.json`, `reports/` (not in git) |
+| `/mnt/fast/appdata/command-center/secrets.env` | `NTFY_TOKEN` for ntfy user `commandcenter` (write-only, topic homelab), root 600 |
+| `/mnt/fast/appdata/_newcompose/command-center.yaml` | the deployed copy of `deploy/command-center.yaml` |
+
+TrueNAS cron jobs (root): id 8 collector every 5 min, id 9 Vault daily 09:47, id 10 Guardian Mondays 10:13. Logs in `/mnt/fast/appdata/command-center/logs/`.
+
+## Run by hand
+
+```sh
+python3 collector/collect.py                       # refresh state.json
+python3 agents/run_agent.py vault --dry-run        # show the facts only
+python3 agents/run_agent.py guardian               # real run, saves a report
+CC_DATA=/mnt/fast/appdata/command-center/data CC_PORT=18098 python3 -I app/server.py   # dev server
+```
+
+## Security notes
+- The web app is read-only (GET only, no POST), runs as uid 1000 with a read-only root filesystem and no capabilities, and mounts its code and data `:ro`. It's LAN-only. To publish it, add a tunnel hostname **behind Cloudflare Access**: it shows security findings.
+- The agents run as root on the host, because they need `midclt` and `docker inspect`. Claude itself gets no tools; only the Python fact builders touch the system, and they only read.
+- The app has no Python dependencies (standard library only).

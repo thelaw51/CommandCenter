@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command Center</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='none' stroke='%2338bdf8' stroke-width='3'/><circle cx='16' cy='16' r='4' fill='%2338bdf8'/></svg>">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <div class="crumb">EDNA / INFRASTRUCTURE OPERATIONS</div>
+    <h1>Command center</h1>
+  </div>
+  <div class="fresh" id="fresh">connecting…</div>
+</header>
+
+<main>
+  <section class="machines" id="machines"></section>
+
+  <section class="grid2">
+    <div class="panel" id="telemetry">
+      <div class="ph"><h2>System telemetry</h2><div class="legend"><span class="k cpu">CPU</span><span class="k mem">RAM</span><span class="k rx">Net in</span><span class="k tx">Net out</span></div></div>
+      <canvas id="chart" height="220"></canvas>
+      <div class="chart-foot" id="chartFoot"></div>
+    </div>
+    <div class="panel" id="fleet">
+      <div class="ph"><h2>Agent fleet</h2><span class="sub">report-only · no tools</span></div>
+      <div id="agents"></div>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="panel">
+      <div class="ph"><h2>Services</h2><span class="sub" id="kumaSum"></span></div>
+      <div id="services" class="services"></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Live activity</h2><span class="sub">ntfy · TrueNAS alerts</span></div>
+      <div id="activity" class="activity"></div>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="panel">
+      <div class="ph"><h2>Storage &amp; backups</h2></div>
+      <div id="storage"></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>Containers</h2><span class="sub" id="ctSum"></span>
+        <input id="ctFilter" placeholder="filter" aria-label="Filter containers"></div>
+      <div class="tablewrap"><table id="containers"><thead><tr>
+        <th data-k="name">Name</th><th data-k="status">State</th><th data-k="cpu" class="num">CPU</th><th data-k="mem" class="num">RAM</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="reportDlg"><div id="reportBody"></div><form method="dialog"><button>Close</button></form></dialog>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# TrueNAS custom app "command-center" (deploy with _newcompose/deploy.sh).
+# Read-only web dashboard; the collector and agents run on the host via cron.
+services:
+  command-center:
+    image: python:3.13-alpine
+    container_name: command-center
+    user: "1000:1000"
+    command: ["python", "-I", "/app/server.py"]
+    environment:
+      CC_DATA: /data
+      CC_PORT: "8080"
+      TZ: Europe/London
+    ports:
+      - "8098:8080"
+    volumes:
+      - /mnt/fast/appdata/command-center/repo/app:/app:ro
+      - /mnt/fast/appdata/command-center/data:/data:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
