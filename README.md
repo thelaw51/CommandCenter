@@ -57,6 +57,6 @@ CC_DATA=/mnt/fast/appdata/command-center/data CC_PORT=18098 python3 -I app/serve
 ```
 
 ## Security notes
-- The web app is read-only (GET only, no POST), runs as uid 1000 with a read-only root filesystem and no capabilities, and mounts its code and data `:ro`. It's LAN-only. To publish it, add a tunnel hostname **behind Cloudflare Access**: it shows security findings.
+- The web app is read-only (GET only, no POST), runs as uid 1000 with a read-only root filesystem and no capabilities, and mounts its code and data `:ro`. It's Public at https://dashboard.joe-local.com behind Cloudflare Access ("Homelab admin" app, Pocket ID passkey). Kuma monitor 58 goes DOWN if Access ever stops gating it, and Guardian treats it as an admin app (crit if not gated).
 - The agents run as root on the host, because they need `midclt` and `docker inspect`. Claude itself gets no tools; only the Python fact builders touch the system, and they only read.
 - The app has no Python dependencies (standard library only).

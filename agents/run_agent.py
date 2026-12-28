@@ -299,7 +299,7 @@ def notify(agent, report):
         "Title": f'{meta["title"]} ({meta["role"]}): {report["status"].upper()}',
         "Priority": "4" if report["status"] == "crit" else "3",
         "Tags": "rotating_light" if report["status"] == "crit" else "warning",
-        "Click": os.environ.get("CC_PUBLIC_URL", "http://192.168.0.100:8098/"),
+        "Click": os.environ.get("CC_PUBLIC_URL", "https://dashboard.joe-local.com/"),
     })
     with urllib.request.urlopen(req, timeout=10) as r:
         return r.status
