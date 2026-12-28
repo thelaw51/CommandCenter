@@ -104,7 +104,7 @@ function renderAgents(d) {
 function reportHtml(r) {
   const f = (r.findings || []).map((x) => `<div class="finding ${esc(x.severity)}"><b class="${esc(x.severity)}">${esc(x.severity.toUpperCase())}</b> ${esc(x.title)}
     <div class="d">${esc(x.detail)}</div><div class="s">→ ${esc(x.suggestion)}</div></div>`).join("");
-  const cost = r._usage && r._usage.cost_usd != null ? ` · $${r._usage.cost_usd.toFixed(3)}` : "";
+  const cost = r._usage && r._usage.cost_usd != null ? ` · ≈ $${r._usage.cost_usd.toFixed(2)} at API rates (covered by the subscription)` : "";
   return `<h3><span class="dot ${esc(r.status)}"></span>${esc(r.title)} <span class="sub">${esc(r.role)}</span></h3>
     <div class="sub">${new Date(r.finished * 1000).toLocaleString()}${cost}</div>
     <p>${esc(r.summary)}</p>${f}`;

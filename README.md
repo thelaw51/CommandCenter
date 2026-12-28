@@ -26,7 +26,7 @@ A homelab operations dashboard for **edna** (TrueNAS SCALE), with a small fleet 
 | **Guardian** | Security review | Mondays 10:13 | SSH config, local users and sudo, listening ports, risky container settings, tunnel hostnames + an unauthenticated probe of each one (Access gated / app login / open / dead), Kuma tunnel and Access-gate monitors, pending updates |
 | Dockmaster, Caretaker, Netwatch, Archivist | planned | | |
 
-Each run costs about $0.04–0.10 (Sonnet) and takes 15–30 s. Reports are kept in `data/reports/<agent>/` (the last 60). The dashboard shows the latest one and the earlier runs.
+Runs use the Claude subscription login on edna (no API key), so they count toward plan usage limits and are not billed per run. Claude Code reports an API-price equivalent of about $0.04–0.10 per run (Sonnet). A run takes 15–30 s. Reports are kept in `data/reports/<agent>/` (the last 60). The dashboard shows the latest one and the earlier runs.
 
 ### Adding an agent
 1. Write `agents/prompts/<name>.md`: who it is, the setup, what to judge, and what is normal.
