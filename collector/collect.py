@@ -159,6 +159,59 @@ def ntfy_feed(limit=60, hours=48):
             for t, ti, m, p, tg in rows]
 
 
+HOMARR_DB = Path("/mnt/fast/appdata/homarr/data/db/db.sqlite")
+KUMA_DB = Path("/mnt/fast/appdata/uptime-kuma/kuma.db")
+KUMA_PUBLIC = "https://uptime.joe-local.com/dashboard"
+
+
+def _ro_copy_query(db, sql):
+    """Query a copy of a live sqlite DB (with its -wal/-shm) so the app is never locked."""
+    import shutil
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        for f in db.parent.glob(db.name + "*"):
+            shutil.copy2(f, td)
+        con = sqlite3.connect(f"{td}/{db.name}")
+        try:
+            return con.execute(sql).fetchall()
+        finally:
+            con.close()
+
+
+def links():
+    """Homarr's app list (name, link, icon) and a link for every Kuma monitor.
+
+    Monitors are matched to Homarr apps by the address they check (host:port),
+    then by public hostname, then by name; anything left links to its Kuma page.
+    """
+    from urllib.parse import urlparse
+    apps = [{"name": n, "desc": d, "icon": i, "href": h, "ping": p}
+            for n, d, i, h, p in _ro_copy_query(HOMARR_DB, "SELECT name, description, icon_url, href, ping_url FROM app")]
+
+    def hp(u):
+        try:
+            x = urlparse(u or "")
+            return f"{x.hostname}:{x.port or (443 if x.scheme == 'https' else 80)}" if x.hostname else None
+        except ValueError:
+            return None
+    by_ping = {hp(a["ping"]): a for a in apps if hp(a["ping"])}
+    by_host = {h: a for a in apps if (h := urlparse(a["href"] or "").hostname)
+               and not re.fullmatch(r"[\d.]+", h)}  # public hostnames only, never LAN IPs
+    by_name = {a["name"].lower(): a for a in apps}
+    mons = {}
+    for mid, name, url in _ro_copy_query(KUMA_DB, "SELECT id, name, url FROM monitor WHERE type != 'group'"):
+        a = by_ping.get(hp(url)) if url else None
+        if not a and url:
+            a = by_host.get(urlparse(url).hostname)
+        if not a:
+            a = by_name.get(re.sub(r"\s*\(.*\)$", "", name).lower())
+        if a and "8310/api" in (url or ""):  # container checks via Glances: not the Glances app
+            a = None
+        mons[str(mid)] = ({"href": a["href"], "icon": a["icon"], "app": a["name"]} if a
+                          else {"href": f"{KUMA_PUBLIC}/{mid}", "icon": None, "app": "Uptime Kuma"})
+    return {"apps": [{k: a[k] for k in ("name", "desc", "icon", "href")} for a in apps], "monitors": mons}
+
+
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
     state_file = DATA / "state.json"
@@ -182,6 +235,7 @@ def main():
         "backup_logs": safe(backup_logs),
         "bertha": safe(bertha, prev),
         "ntfy": safe(ntfy_feed),
+        "links": safe(links),
     }
     tmp = state_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, default=str))

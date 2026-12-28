@@ -143,7 +143,7 @@ GUARDIAN_CONTEXT = """Decisions Joe already made (don't report these as problems
   tracearr, next, paperless, gitea, homarr (Pocket ID only), logs (Dozzle, own OIDC; must stay public for its MCP
   connector), id (Pocket ID), ntfy, vault (Vaultwarden; only /admin is Access-gated).
 - home.joe-local.com (Home Assistant) public without Access: known and accepted for now.
-- Admin apps (sonarr, rad, prowlarr, bazarr, qbit, sabnzbd, uptime, stat, glances, truenas, shelfarr) MUST be
+- Admin apps (sonarr, rad, prowlarr, bazarr, qbit, sabnzbd, uptime, stat, glances, truenas, shelfarr, dashboard) MUST be
   access_gated; on the LAN they run without their own login, so if one of them is not access_gated, that's crit.
 - paperless-mcp is protected by an Access app with managed OAuth (401 at the edge is correct).
 - Gitea open registration is already disabled. Homarr needs the Docker socket for its container widgets (known;
@@ -299,7 +299,7 @@ def notify(agent, report):
         "Title": f'{meta["title"]} ({meta["role"]}): {report["status"].upper()}',
         "Priority": "4" if report["status"] == "crit" else "3",
         "Tags": "rotating_light" if report["status"] == "crit" else "warning",
-        "Click": "http://192.168.0.100:8098/",
+        "Click": os.environ.get("CC_PUBLIC_URL", "http://192.168.0.100:8098/"),
     })
     with urllib.request.urlopen(req, timeout=10) as r:
         return r.status

@@ -28,6 +28,11 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const RUNNING = new Set(["running", "healthy"]);
 
 let D = null;
+const L = () => ((D && D.state && D.state.links) || {});
+const appHref = (name) => (arr(L().apps).find((a) => a.name.toLowerCase() === name.toLowerCase()) || {}).href;
+const monLink = (id) => (L().monitors || {})[String(id)] || {};
+const safeHref = (u) => (/^https?:\/\//.test(u || "") ? u : null);
+const ext = (u, text, cls = "") => safeHref(u) ? `<a class="${cls}" href="${esc(u)}" target="_blank" rel="noopener">${text}</a>` : text;
 const openAgents = new Set();
 let sort = { k: "cpu", dir: -1 };
 
@@ -36,30 +41,36 @@ function issues(d) {
   const out = [], st = d.state || {};
   const mons = arr(d.kuma).flatMap((g) => g.monitors.map((m) => ({ ...m, group: g.name })));
   for (const m of mons) {
-    if (m.status === 0) out.push({ rank: 0, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is down`, more: m.msg, sev: "Down" });
-    else if (m.status === 2) out.push({ rank: 2, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is retrying`, more: m.msg, sev: "Pending", minor: true });
+    if (m.status === 0) out.push({ rank: 0, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is down`, more: m.msg, sev: "Down", href: monLink(m.id).href, go: monLink(m.id).app });
+    else if (m.status === 2) out.push({ rank: 2, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is retrying`, more: m.msg, sev: "Pending", minor: true, href: monLink(m.id).href, go: monLink(m.id).app });
   }
   for (const a of arr(st.alerts)) {
     if (a.level === "INFO") continue;
-    out.push({ rank: a.level === "CRITICAL" ? 0 : 1, src: "TrueNAS", what: `<b>${esc(a.text)}</b>`, sev: a.level === "CRITICAL" ? "Critical" : "Warning" });
+    out.push({ rank: a.level === "CRITICAL" ? 0 : 1, src: "TrueNAS", what: `<b>${esc(a.text)}</b>`, sev: a.level === "CRITICAL" ? "Critical" : "Warning", href: appHref("TrueNAS"), go: "TrueNAS" });
   }
   for (const p of arr(st.pools)) {
-    if (!p.healthy) out.push({ rank: 0, src: "Storage", what: `<b>${esc(p.name)}</b> pool is ${esc(p.status)}`, sev: "Critical" });
-    else if (p.used_pct >= 80) out.push({ rank: 1, src: "Storage", what: `<b>${esc(p.name)}</b> is ${p.used_pct}% full`, sev: "Warning" });
+    if (!p.healthy) out.push({ rank: 0, src: "Storage", what: `<b>${esc(p.name)}</b> pool is ${esc(p.status)}`, sev: "Critical", href: appHref("TrueNAS") && appHref("TrueNAS") + "/ui/storage", go: "TrueNAS" });
+    else if (p.used_pct >= 80) out.push({ rank: 1, src: "Storage", what: `<b>${esc(p.name)}</b> is ${p.used_pct}% full`, sev: "Warning", href: appHref("TrueNAS") && appHref("TrueNAS") + "/ui/storage", go: "TrueNAS" });
   }
-  for (const r of arr(st.replication)) if (r.state === "ERROR") out.push({ rank: 0, src: "Backups", what: `<b>${esc(r.name)}</b> replication failed`, more: r.error, sev: "Failed" });
+  for (const r of arr(st.replication)) if (r.state === "ERROR") out.push({ rank: 0, src: "Backups", what: `<b>${esc(r.name)}</b> replication failed`, more: r.error, sev: "Failed", href: appHref("TrueNAS") && appHref("TrueNAS") + "/ui/data-protection", go: "TrueNAS" });
   const het = (st.backup_logs || {}).hetzner;
-  if (het && Date.now() / 1000 - het.modified > 26 * 3600) out.push({ rank: 1, src: "Backups", what: `<b>Hetzner off-site backup</b> last ran ${ago(het.modified)}`, sev: "Late" });
-  for (const c of arr(d.containers)) if (!RUNNING.has(c.status)) out.push({ rank: 1, src: "Docker", what: `<b>${esc(c.name)}</b> is ${esc(c.status)}`, sev: "Stopped" });
+  if (het && Date.now() / 1000 - het.modified > 26 * 3600) out.push({ rank: 1, src: "Backups", what: `<b>Hetzner off-site backup</b> last ran ${ago(het.modified)}`, sev: "Late", href: monLink(53).href, go: "Uptime Kuma" });
+  for (const c of arr(d.containers)) if (!RUNNING.has(c.status)) out.push({ rank: 1, src: "Docker", what: `<b>${esc(c.name)}</b> is ${esc(c.status)}`, sev: "Stopped", href: appHref("Dozzle"), go: "Dozzle" });
   for (const r of Object.values(d.reports || {})) {
     for (const f of arr(r.findings)) {
       if (f.severity === "info") continue;
-      out.push({ rank: f.severity === "crit" ? 0 : 1, src: `${esc(r.title)} report`, what: `<b>${esc(f.title)}</b>`, more: f.suggestion, sev: f.severity === "crit" ? "Critical" : "Review", minor: f.severity !== "crit" });
+      out.push({ rank: f.severity === "crit" ? 0 : 1, src: `${esc(r.title)} report`, what: `<b>${esc(f.title)}</b>`, more: f.suggestion, sev: f.severity === "crit" ? "Critical" : "Review", minor: f.severity !== "crit", report: r.agent });
     }
   }
   if (st.generated_at && Date.now() / 1000 - st.generated_at > 900) out.push({ rank: 1, src: "Collector", what: `<b>Host data is stale</b> (last collected ${ago(st.generated_at)})`, sev: "Stale" });
   if (d.glances && d.glances.error) out.push({ rank: 1, src: "Glances", what: "<b>Live system figures unavailable</b>", more: d.glances.error, sev: "No data" });
   return out.sort((a, b) => a.rank - b.rank);
+}
+
+const GO = ["Homarr", "Uptime Kuma", "Dozzle", "TrueNAS", "Glances", "ntfy"];
+function renderGo() {
+  const items = GO.map((n) => [n, appHref(n)]).filter(([, h]) => safeHref(h));
+  $("#go").innerHTML = items.length ? `<span>Go to</span>` + items.map(([n, h]) => `<a href="${esc(h)}" target="_blank" rel="noopener">${esc(n)}</a>`).join("") : "";
 }
 
 function renderHead(d, list) {
@@ -77,8 +88,8 @@ function renderHead(d, list) {
   const ol = $("#attention");
   ol.classList.toggle("clear", !list.length);
   ol.innerHTML = list.length
-    ? list.slice(0, 8).map((i) => `<li><span class="src">${i.src}</span><span class="what">${i.what}${i.more ? ` <span>— ${esc(clip(i.more, 200))}</span>` : ""}</span><span class="sev ${i.minor ? "minor" : ""}">${esc(i.sev)}</span></li>`).join("") +
-      (list.length > 8 ? `<li><span class="src"></span><span class="what"><span>and ${list.length - 8} more</span></span><span></span></li>` : "")
+    ? list.slice(0, 8).map((i) => `<li><span class="src">${i.src}</span><span class="what">${i.what}${i.more ? ` <span>— ${esc(clip(i.more, 200))}</span>` : ""}</span><span class="sev ${i.minor ? "minor" : ""}">${esc(i.sev)}</span>${i.report ? `<a class="go" href="#report-${esc(i.report)}" data-report="${esc(i.report)}">Report</a>` : i.href && safeHref(i.href) ? `<a class="go" href="${esc(i.href)}" target="_blank" rel="noopener">${esc(i.go || "Open")} ↗</a>` : `<span></span>`}</li>`).join("") +
+      (list.length > 8 ? `<li><span class="src"></span><span class="what"><span>and ${list.length - 8} more</span></span><span></span><span></span></li>` : "")
     : `<li>${plural(mons.length, "monitor", "monitors")} up, backups current, no open findings.</li>`;
 }
 
@@ -110,6 +121,10 @@ function renderFigs(d) {
 }
 
 /* ---------- services table ---------- */
+function svcName(m) {
+  const k = monLink(m.id), icon = k.icon && safeHref(k.icon) ? `<img src="${esc(k.icon)}" alt="" loading="lazy" width="18" height="18">` : `<span class="noicon"></span>`;
+  return ext(k.href, `${icon}<span>${esc(m.name)}</span>`, "svcl");
+}
 function renderServices(d) {
   const tb = $("#svc tbody");
   if (!Array.isArray(d.kuma)) { tb.innerHTML = `<tr><td colspan="4" class="red">Uptime Kuma is unreachable: ${esc(d.kuma && d.kuma.error)}</td></tr>`; return; }
@@ -121,9 +136,9 @@ function renderServices(d) {
       ms.map((m) => {
         const cls = m.status === 0 ? "down" : m.status === 1 ? "" : "pending";
         const label = m.status === 0 ? "Down" : m.status === 1 ? `Up${m.ping != null ? ` · ${m.ping} ms` : ""}` : m.status === 2 ? "Retrying" : "No data";
-        const beats = arr(m.recent).map((s) => `<i class="${s === 0 ? "d" : s === 1 ? "" : "p"}"></i>`).join("");
+        const beats = arr(m.recent).map((s) => `<i class="${s === 0 ? "d" : s === 1 ? "" : s === 2 ? "p" : "n"}" title="${s === 0 ? "failed" : s === 1 ? "passed" : s === 2 ? "retrying" : "maintenance"}"></i>`).join("");
         const u = m.uptime24 != null ? `${(m.uptime24 * 100).toFixed(m.uptime24 >= 0.9995 ? 0 : 1)}%` : "–";
-        return `<tr class="${m.status === 0 ? "isdown" : m.status === 1 ? "upr" : ""}" title="${esc(m.msg)}"><td>${esc(m.name)}</td><td><span class="state ${cls}">${esc(label)}</span></td><td class="hide-s"><div class="beats">${beats}</div></td><td class="num">${u}</td></tr>`;
+        return `<tr class="${m.status === 0 ? "isdown" : m.status === 1 ? "upr" : ""}" title="${esc(m.msg)}"><td>${svcName(m)}</td><td><span class="state ${cls}">${esc(label)}</span></td><td class="hide-s"><div class="beats">${beats}</div></td><td class="num">${u}</td></tr>`;
       }).join("");
   }).join("");
   $("#svcNote").textContent = `${up} of ${all} up · Uptime Kuma`;
@@ -157,7 +172,7 @@ function renderAgents(d) {
     const vlabel = { ok: "All clear", warn: "Review", crit: "Act now" }[r.status] || r.status;
     const runs = arr(r.history).map((x) => `<i class="${esc(x.status)}" title="${esc(x.file.slice(0, 15))}: ${esc(x.status)}"></i>`).join("");
     const cost = r._usage && r._usage.cost_usd != null ? `Took ${Math.round((r._usage.duration_ms || 0) / 1000)} s · about $${r._usage.cost_usd.toFixed(2)} at API rates, covered by the subscription` : "";
-    return `<details class="agent" data-a="${esc(r.agent)}" ${openAgents.has(r.agent) ? "open" : ""}>
+    return `<details class="agent" id="report-${esc(r.agent)}" data-a="${esc(r.agent)}" ${openAgents.has(r.agent) ? "open" : ""}>
       <summary><span class="t">${esc(r.title)}<span>${esc(r.role)}</span></span><span class="r">${ago(r.finished)}</span>
       <span class="h"><span class="verdict ${esc(r.status)}">${esc(vlabel)}</span>${esc(r.headline)}</span></summary>
       <div class="findings"><p>${esc(r.summary)}</p>
@@ -208,7 +223,7 @@ function renderActivity(d) {
 function render() {
   if (!D) return;
   const list = issues(D);
-  for (const [fn, ...a] of [[renderHead, D, list], [renderFigs, D], [renderServices, D], [renderBackups, D], [renderAgents, D], [renderStorage, D], [renderContainers, D], [renderActivity, D]]) {
+  for (const [fn, ...a] of [[renderGo], [renderHead, D, list], [renderFigs, D], [renderServices, D], [renderBackups, D], [renderAgents, D], [renderStorage, D], [renderContainers, D], [renderActivity, D]]) {
     try { fn(...a); } catch (e) { console.error(fn.name, e); }
   }
 }
@@ -230,6 +245,12 @@ document.querySelectorAll("#ct th").forEach((th) => th.querySelector("button").a
   if (D) renderContainers(D);
 }));
 $("#showall").addEventListener("click", (e) => { const on = document.body.classList.toggle("all"); e.target.textContent = on ? "Show only problems" : "Show every service"; });
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-report]");
+  if (!a) return;
+  const det = document.getElementById("report-" + a.dataset.report);
+  if (det) { det.open = true; openAgents.add(a.dataset.report); }
+});
 $("#ctFilter").addEventListener("input", () => D && renderContainers(D));
 load();
 setInterval(load, 15000);

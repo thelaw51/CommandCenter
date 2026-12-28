@@ -11,9 +11,12 @@
 </head>
 <body>
 <header class="band head">
-  <div class="wrap">
-    <p class="meta" id="meta">edna · loading…</p>
-    <h1 id="verdict">Checking the lab…</h1>
+  <div class="wrap hgrid">
+    <div class="hl">
+      <p class="meta" id="meta">edna · loading…</p>
+      <h1 id="verdict">Checking the lab…</h1>
+      <nav class="go" id="go" aria-label="Go to"></nav>
+    </div>
     <ol class="attention" id="attention"></ol>
   </div>
 </header>
@@ -24,48 +27,48 @@
 
 <main class="band">
   <div class="wrap cols">
-    <section class="main" aria-labelledby="svcH">
-      <div class="sh"><h2 id="svcH">Services</h2><span class="note" id="svcNote"></span></div>
-      <div class="scroll"><table class="svc" id="svc">
-        <thead><tr><th>Service</th><th>State</th><th class="hide-s">Last 30 checks</th><th class="num">24 h</th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-      <button class="showall" id="showall" type="button">Show every service</button>
-    </section>
-
-    <aside class="side">
+    <div class="c1">
+      <section aria-labelledby="svcH">
+        <div class="sh"><h2 id="svcH">Services</h2><span class="note" id="svcNote"></span></div>
+        <div class="scroll"><table class="svc" id="svc">
+          <thead><tr><th>Service</th><th>State</th><th class="hide-s">Last 30 checks</th><th class="num">24 h</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+        <button class="showall" id="showall" type="button">Show every service</button>
+      </section>
+      <section aria-labelledby="ctH">
+        <div class="sh"><h2 id="ctH">Containers</h2><span class="note" id="ctNote"></span>
+          <label class="filter"><span class="vh">Filter containers</span><input id="ctFilter" type="search" placeholder="Filter" autocomplete="off"></label></div>
+        <div class="scroll tall"><table class="ct" id="ct">
+          <thead><tr><th data-k="name" scope="col"><button>Name</button></th><th data-k="status"><button>State</button></th><th data-k="cpu" class="num"><button>CPU</button></th><th data-k="mem" class="num"><button>Memory</button></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
+    </div>
+    <div class="rest">
+    <div class="c2">
       <section aria-labelledby="bkH">
         <div class="sh"><h2 id="bkH">Backups</h2></div>
         <div id="backups"></div>
-      </section>
-      <section aria-labelledby="agH">
-        <div class="sh"><h2 id="agH">Agent reports</h2><span class="note">read-only reviews by Claude</span></div>
-        <div id="agents"></div>
       </section>
       <section aria-labelledby="stH">
         <div class="sh"><h2 id="stH">Storage</h2></div>
         <div id="storage"></div>
       </section>
-    </aside>
+    </div>
+    <div class="c3">
+      <section aria-labelledby="agH">
+        <div class="sh"><h2 id="agH">Agent reports</h2><span class="note">read-only reviews by Claude</span></div>
+        <div id="agents"></div>
+      </section>
+      <section aria-labelledby="acH">
+        <div class="sh"><h2 id="acH">Recent activity</h2><span class="note">ntfy and TrueNAS, last 48 h</span></div>
+        <ol class="activity" id="activity"></ol>
+      </section>
+    </div>
+    </div>
   </div>
 </main>
-
-<section class="band lower">
-  <div class="wrap cols">
-    <section class="main" aria-labelledby="ctH">
-      <div class="sh"><h2 id="ctH">Containers</h2><span class="note" id="ctNote"></span>
-        <label class="filter"><span class="vh">Filter containers</span><input id="ctFilter" type="search" placeholder="Filter" autocomplete="off"></label></div>
-      <div class="scroll tall"><table class="ct" id="ct">
-        <thead><tr><th data-k="name" scope="col"><button>Name</button></th><th data-k="status"><button>State</button></th><th data-k="cpu" class="num"><button>CPU</button></th><th data-k="mem" class="num"><button>Memory</button></th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-    </section>
-    <aside class="side" aria-labelledby="acH">
-      <div class="sh"><h2 id="acH">Recent activity</h2><span class="note">ntfy and TrueNAS, last 48 h</span></div>
-      <ol class="activity" id="activity"></ol>
-    </aside>
-  </div>
-</section>
 
 <footer class="band foot"><div class="wrap" id="foot">Read-only. Data from TrueNAS, Uptime Kuma, Glances and ntfy, refreshed every 15 seconds.</div></footer>
 <script src="app.js"></script>
