@@ -43,6 +43,8 @@ Runs use the Claude subscription login on edna (no API key), so they count towar
 | `/mnt/fast/appdata/command-center/secrets.env` | `NTFY_TOKEN` for ntfy user `commandcenter` (write-only, topic homelab), root 600 |
 | `/mnt/fast/appdata/_newcompose/command-center.yaml` | the deployed copy of `deploy/command-center.yaml` |
 
+The dashboard font is Schibsted Grotesk (SIL Open Font License), self-hosted in `app/static/fonts/` so the page makes no outside requests.
+
 TrueNAS cron jobs (root): id 8 collector every 5 min, id 9 Vault daily 09:47, id 10 Guardian Mondays 10:13. Logs in `/mnt/fast/appdata/command-center/logs/`.
 
 ## Run by hand

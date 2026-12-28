@@ -143,6 +143,8 @@ def overview():
 
 
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2", ".js": "text/javascript", ".svg": "image/svg+xml"}
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(STATIC), **kw)
 

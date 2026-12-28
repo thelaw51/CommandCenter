@@ -1,63 +1,73 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Command Center</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='none' stroke='%2338bdf8' stroke-width='3'/><circle cx='16' cy='16' r='4' fill='%2338bdf8'/></svg>">
+<title>Edna status</title>
+<meta name="claude:search" content="A homelab status sheet for a TrueNAS server. It leads with a one-line verdict and a list of anything that needs attention, then key figures with small trend lines, a ruled table of every monitored service, backup and storage status, reports from scheduled review agents, recent alerts and a sortable container list. Warm stone page, black type, one red accent for problems; also called an operations dashboard or command center.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23171513'/><path d='M9 22V10h12M9 16h9M9 22h12' stroke='%23e7e4df' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div>
-    <div class="crumb">EDNA / INFRASTRUCTURE OPERATIONS</div>
-    <h1>Command center</h1>
+<header class="band head">
+  <div class="wrap">
+    <p class="meta" id="meta">edna · loading…</p>
+    <h1 id="verdict">Checking the lab…</h1>
+    <ol class="attention" id="attention"></ol>
   </div>
-  <div class="fresh" id="fresh">connecting…</div>
 </header>
 
-<main>
-  <section class="machines" id="machines"></section>
+<section class="band figures" aria-label="Key figures">
+  <div class="wrap figs" id="figs"></div>
+</section>
 
-  <section class="grid2">
-    <div class="panel" id="telemetry">
-      <div class="ph"><h2>System telemetry</h2><div class="legend"><span class="k cpu">CPU</span><span class="k mem">RAM</span><span class="k rx">Net in</span><span class="k tx">Net out</span></div></div>
-      <canvas id="chart" height="220"></canvas>
-      <div class="chart-foot" id="chartFoot"></div>
-    </div>
-    <div class="panel" id="fleet">
-      <div class="ph"><h2>Agent fleet</h2><span class="sub">report-only · no tools</span></div>
-      <div id="agents"></div>
-    </div>
-  </section>
+<main class="band">
+  <div class="wrap cols">
+    <section class="main" aria-labelledby="svcH">
+      <div class="sh"><h2 id="svcH">Services</h2><span class="note" id="svcNote"></span></div>
+      <div class="scroll"><table class="svc" id="svc">
+        <thead><tr><th>Service</th><th>State</th><th class="hide-s">Last 30 checks</th><th class="num">24 h</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <button class="showall" id="showall" type="button">Show every service</button>
+    </section>
 
-  <section class="grid2">
-    <div class="panel">
-      <div class="ph"><h2>Services</h2><span class="sub" id="kumaSum"></span></div>
-      <div id="services" class="services"></div>
-    </div>
-    <div class="panel">
-      <div class="ph"><h2>Live activity</h2><span class="sub">ntfy · TrueNAS alerts</span></div>
-      <div id="activity" class="activity"></div>
-    </div>
-  </section>
-
-  <section class="grid2">
-    <div class="panel">
-      <div class="ph"><h2>Storage &amp; backups</h2></div>
-      <div id="storage"></div>
-    </div>
-    <div class="panel">
-      <div class="ph"><h2>Containers</h2><span class="sub" id="ctSum"></span>
-        <input id="ctFilter" placeholder="filter" aria-label="Filter containers"></div>
-      <div class="tablewrap"><table id="containers"><thead><tr>
-        <th data-k="name">Name</th><th data-k="status">State</th><th data-k="cpu" class="num">CPU</th><th data-k="mem" class="num">RAM</th>
-      </tr></thead><tbody></tbody></table></div>
-    </div>
-  </section>
+    <aside class="side">
+      <section aria-labelledby="bkH">
+        <div class="sh"><h2 id="bkH">Backups</h2></div>
+        <div id="backups"></div>
+      </section>
+      <section aria-labelledby="agH">
+        <div class="sh"><h2 id="agH">Agent reports</h2><span class="note">read-only reviews by Claude</span></div>
+        <div id="agents"></div>
+      </section>
+      <section aria-labelledby="stH">
+        <div class="sh"><h2 id="stH">Storage</h2></div>
+        <div id="storage"></div>
+      </section>
+    </aside>
+  </div>
 </main>
 
-<dialog id="reportDlg"><div id="reportBody"></div><form method="dialog"><button>Close</button></form></dialog>
+<section class="band lower">
+  <div class="wrap cols">
+    <section class="main" aria-labelledby="ctH">
+      <div class="sh"><h2 id="ctH">Containers</h2><span class="note" id="ctNote"></span>
+        <label class="filter"><span class="vh">Filter containers</span><input id="ctFilter" type="search" placeholder="Filter" autocomplete="off"></label></div>
+      <div class="scroll tall"><table class="ct" id="ct">
+        <thead><tr><th data-k="name" scope="col"><button>Name</button></th><th data-k="status"><button>State</button></th><th data-k="cpu" class="num"><button>CPU</button></th><th data-k="mem" class="num"><button>Memory</button></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+    <aside class="side" aria-labelledby="acH">
+      <div class="sh"><h2 id="acH">Recent activity</h2><span class="note">ntfy and TrueNAS, last 48 h</span></div>
+      <ol class="activity" id="activity"></ol>
+    </aside>
+  </div>
+</section>
+
+<footer class="band foot"><div class="wrap" id="foot">Read-only. Data from TrueNAS, Uptime Kuma, Glances and ntfy, refreshed every 15 seconds.</div></footer>
 <script src="app.js"></script>
 </body>
 </html>

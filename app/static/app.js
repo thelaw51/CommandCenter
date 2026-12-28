@@ -1,204 +1,236 @@
+{
 "use strict";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const pct = (v) => (v == null || isNaN(v) ? "–" : `${Math.round(v)}%`);
 const GB = 1024 ** 3;
-const bytes = (b) => b == null ? "–" : b >= 1024 ** 4 ? `${(b / 1024 ** 4).toFixed(1)} TB` : b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`;
-const rate = (b) => b == null ? "–" : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : `${Math.round(b / 1e3)} kB/s`;
+const size = (b) => b == null ? "–" : b >= 1024 ** 4 ? `${(b / 1024 ** 4).toFixed(1)} TB` : b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`;
+const mbs = (b) => b == null ? "–" : (b / 1e6).toFixed(b >= 1e7 ? 0 : 1);
+const secs = (t) => typeof t === "string" ? Date.parse(t.replace(" ", "T")) / 1000 : t;
 const ago = (t) => {
   if (!t) return "never";
-  const s = Date.now() / 1000 - (typeof t === "string" ? Date.parse(t.replace(" ", "T")) / 1000 : t);
+  const s = Date.now() / 1000 - secs(t);
   if (s < 90) return "just now";
   if (s < 5400) return `${Math.round(s / 60)} min ago`;
-  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 };
-const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const lvl = (v, w, c) => (v >= c ? "crit" : v >= w ? "warn" : "");
+const hm = (t) => new Date(secs(t) * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const dayName = (t) => {
+  const d = new Date(secs(t) * 1000), today = new Date();
+  const diff = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
+};
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const nw = (n) => words[n] || String(n);
+const clip = (s, n) => { s = String(s ?? ""); return s.length <= n ? s : s.slice(0, s.lastIndexOf(" ", n)).replace(/[,;:.]$/, "") + "…"; };
+const arr = (v) => (Array.isArray(v) ? v : []);
+const RUNNING = new Set(["running", "healthy"]);
 
-let DATA = null;
-let ctSort = { k: "cpu", dir: -1 };
+let D = null;
+const openAgents = new Set();
+let sort = { k: "cpu", dir: -1 };
 
-function metric(label, value, barPct, cls = "") {
-  return `<div class="metric"><div class="l">${esc(label)}</div><div class="v">${esc(value)}</div>` +
-    (barPct == null ? "" : `<div class="bar ${cls}"><i style="width:${Math.min(100, Math.max(0, barPct))}%"></i></div>`) + `</div>`;
+/* ---------- what needs attention, from every source ---------- */
+function issues(d) {
+  const out = [], st = d.state || {};
+  const mons = arr(d.kuma).flatMap((g) => g.monitors.map((m) => ({ ...m, group: g.name })));
+  for (const m of mons) {
+    if (m.status === 0) out.push({ rank: 0, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is down`, more: m.msg, sev: "Down" });
+    else if (m.status === 2) out.push({ rank: 2, src: "Uptime Kuma", what: `<b>${esc(m.name)}</b> is retrying`, more: m.msg, sev: "Pending", minor: true });
+  }
+  for (const a of arr(st.alerts)) {
+    if (a.level === "INFO") continue;
+    out.push({ rank: a.level === "CRITICAL" ? 0 : 1, src: "TrueNAS", what: `<b>${esc(a.text)}</b>`, sev: a.level === "CRITICAL" ? "Critical" : "Warning" });
+  }
+  for (const p of arr(st.pools)) {
+    if (!p.healthy) out.push({ rank: 0, src: "Storage", what: `<b>${esc(p.name)}</b> pool is ${esc(p.status)}`, sev: "Critical" });
+    else if (p.used_pct >= 80) out.push({ rank: 1, src: "Storage", what: `<b>${esc(p.name)}</b> is ${p.used_pct}% full`, sev: "Warning" });
+  }
+  for (const r of arr(st.replication)) if (r.state === "ERROR") out.push({ rank: 0, src: "Backups", what: `<b>${esc(r.name)}</b> replication failed`, more: r.error, sev: "Failed" });
+  const het = (st.backup_logs || {}).hetzner;
+  if (het && Date.now() / 1000 - het.modified > 26 * 3600) out.push({ rank: 1, src: "Backups", what: `<b>Hetzner off-site backup</b> last ran ${ago(het.modified)}`, sev: "Late" });
+  for (const c of arr(d.containers)) if (!RUNNING.has(c.status)) out.push({ rank: 1, src: "Docker", what: `<b>${esc(c.name)}</b> is ${esc(c.status)}`, sev: "Stopped" });
+  for (const r of Object.values(d.reports || {})) {
+    for (const f of arr(r.findings)) {
+      if (f.severity === "info") continue;
+      out.push({ rank: f.severity === "crit" ? 0 : 1, src: `${esc(r.title)} report`, what: `<b>${esc(f.title)}</b>`, more: f.suggestion, sev: f.severity === "crit" ? "Critical" : "Review", minor: f.severity !== "crit" });
+    }
+  }
+  if (st.generated_at && Date.now() / 1000 - st.generated_at > 900) out.push({ rank: 1, src: "Collector", what: `<b>Host data is stale</b> (last collected ${ago(st.generated_at)})`, sev: "Stale" });
+  if (d.glances && d.glances.error) out.push({ rank: 1, src: "Glances", what: "<b>Live system figures unavailable</b>", more: d.glances.error, sev: "No data" });
+  return out.sort((a, b) => a.rank - b.rank);
 }
 
-function renderMachines(d) {
-  const g = d.glances || {}, st = d.state || {}, sys = st.system || {};
-  const b = st.bertha || {}, logs = st.backup_logs || {};
-  const kumaAll = (d.kuma || []).flatMap?.((x) => x.monitors) || [];
-  const tunnel = kumaAll.filter((m) => /tunnel|Access/.test(m.name));
-  const tunnelUp = tunnel.filter((m) => m.status === 1).length;
-  const het = logs.hetzner || {}, ber = logs.bertha || {};
-  const hetAge = het.modified ? (Date.now() / 1000 - het.modified) / 3600 : 999;
-  const cards = [
-    `<div class="machine"><span class="live ${g.error ? "crit" : "ok"}">● ${g.error ? "NO DATA" : "LIVE"}</span>
-      <h3>edna</h3><div class="host">TrueNAS ${esc(sys.version || "")} · ${esc(g.cpu_name || "")}</div>
-      <div class="metrics">${metric("CPU", pct(g.cpu), g.cpu, lvl(g.cpu, 70, 90))}${metric("RAM", pct(g.mem), g.mem, lvl(g.mem, 85, 95))}
-      ${metric("TEMP", g.cpu_temp ? `${Math.round(g.cpu_temp)}°C` : "–", g.cpu_temp, lvl(g.cpu_temp, 80, 95))}${metric("LOAD", g.load ? g.load[0].toFixed(1) : "–", g.load && g.cores ? (100 * g.load[0]) / g.cores : null)}</div>
-      <div class="foot">up ${sys.uptime_seconds ? Math.floor(sys.uptime_seconds / 86400) + "d " + Math.floor((sys.uptime_seconds % 86400) / 3600) + "h" : "–"} · net ↓ ${rate(g.net_rx)} ↑ ${rate(g.net_tx)}</div></div>`,
-    `<div class="machine"><span class="live ${b.power_on ? "ok" : "idle"}">● ${b.power_on ? "ON" : "OFF"}</span>
-      <h3>Bertha</h3><div class="host">Dell T420 · backup server</div>
-      <div class="metrics">${metric("POWER", b.power_on ? "on" : "off")}${metric("NETWORK", b.reachable ? "up" : "–")}${metric("LAST RUN", ber.modified ? ago(ber.modified) : "–")}${metric("CHECKED", b.checked ? ago(b.checked) : "–")}</div>
-      <div class="foot">${b.power_on ? "on (backup window or manual)" : "off between daily 12:30 backups: normal"}</div></div>`,
-    `<div class="machine"><span class="live ${hetAge < 26 ? "ok" : hetAge < 50 ? "warn" : "crit"}">● ${hetAge < 26 ? "FRESH" : "STALE"}</span>
-      <h3>Hetzner off-site</h3><div class="host">restic · storage box</div>
-      <div class="metrics">${metric("LAST LOG", het.modified ? ago(het.modified) : "–")}${metric("SCHEDULE", "03:00")}</div>
-      <div class="foot">${esc((het.tail || []).slice(-1)[0] || "")}</div></div>`,
-    `<div class="machine"><span class="live ${tunnel.length && tunnelUp === tunnel.length ? "ok" : "warn"}">● ${tunnelUp}/${tunnel.length}</span>
-      <h3>Cloudflare tunnel</h3><div class="host">*.joe-local.com · Access</div>
-      <div class="metrics">${metric("ROUTES UP", `${tunnelUp}/${tunnel.length}`, tunnel.length ? (100 * tunnelUp) / tunnel.length : null)}</div>
-      <div class="foot">${esc(tunnel.filter((m) => m.status !== 1).map((m) => m.name).join(", ") || "all monitored routes answering")}</div></div>`,
+function renderHead(d, list) {
+  const st = d.state || {}, sys = st.system || {};
+  const mons = arr(d.kuma).flatMap((g) => g.monitors);
+  const down = mons.filter((m) => m.status === 0).length;
+  const up = sys.uptime_seconds ? `up ${Math.floor(sys.uptime_seconds / 86400)} d ${Math.floor((sys.uptime_seconds % 86400) / 3600)} h` : "";
+  $("#meta").textContent = ["edna", sys.version ? `TrueNAS ${sys.version}` : "", up, `updated ${hm(Date.now() / 1000)}`].filter(Boolean).join(" · ");
+  let v;
+  if (down) v = `${down === 1 ? "One service is" : `${nw(down)[0].toUpperCase() + nw(down).slice(1)} services are`} down`;
+  else if (!list.length) v = "Everything's running. Nothing needs you.";
+  else v = `Everything's running. ${nw(list.length)[0].toUpperCase() + nw(list.length).slice(1)} ${list.length === 1 ? "thing" : "things"} to look at.`;
+  $("#verdict").textContent = v;
+  document.title = down ? `${down} down · Edna status` : "Edna status";
+  const ol = $("#attention");
+  ol.classList.toggle("clear", !list.length);
+  ol.innerHTML = list.length
+    ? list.slice(0, 8).map((i) => `<li><span class="src">${i.src}</span><span class="what">${i.what}${i.more ? ` <span>— ${esc(clip(i.more, 200))}</span>` : ""}</span><span class="sev ${i.minor ? "minor" : ""}">${esc(i.sev)}</span></li>`).join("") +
+      (list.length > 8 ? `<li><span class="src"></span><span class="what"><span>and ${list.length - 8} more</span></span><span></span></li>` : "")
+    : `<li>${plural(mons.length, "monitor", "monitors")} up, backups current, no open findings.</li>`;
+}
+
+/* ---------- key figures ---------- */
+function spark(vals, max) {
+  if (vals.length < 2) return "";
+  const m = max || Math.max(...vals, 1), n = vals.length;
+  const pts = vals.map((v, i) => [(i / (n - 1)) * 100, 29 - (Math.min(v, m) / m) * 27]);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+  return `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}L100,30L0,30Z"/><path d="${line}"/></svg>`;
+}
+
+function renderFigs(d) {
+  const g = d.glances && !d.glances.error ? d.glances : {}, h = arr(d.history);
+  const mons = arr(d.kuma).flatMap((x) => x.monitors), upN = mons.filter((m) => m.status === 1).length;
+  const cts = arr(d.containers), runN = cts.filter((c) => RUNNING.has(c.status)).length;
+  const span = h.length > 1 ? Math.round((h[h.length - 1].t - h[0].t) / 60) : 0;
+  const spanTxt = span ? (span >= 90 ? `last ${Math.round(span / 60)} h` : `last ${span} min`) : "collecting…";
+  const link = g.link_bps || 125e6;
+  const figs = [
+    { l: "Processor", v: g.cpu != null ? `${Math.round(g.cpu)}<small>%</small>` : "–", s: g.load ? `load ${g.load[0].toFixed(1)} on ${g.cores} threads` : "", sp: spark(h.map((p) => p.cpu), 100), alert: g.cpu >= 90 },
+    { l: "Memory", v: g.mem != null ? `${Math.round(g.mem)}<small>%</small>` : "–", s: g.mem_used ? `${size(g.mem_used)} of ${size(g.mem_total)}` : "", sp: spark(h.map((p) => p.mem), 100), alert: g.mem >= 95 },
+    { l: "Download", v: g.net_rx != null ? `${mbs(g.net_rx)}<small>MB/s</small>` : "–", s: spanTxt, sp: spark(h.map((p) => p.rx), link) },
+    { l: "Upload", v: g.net_tx != null ? `${mbs(g.net_tx)}<small>MB/s</small>` : "–", s: `of ${Math.round(link / 1e6)} MB/s link`, sp: spark(h.map((p) => p.tx), link) },
+    { l: "CPU temperature", v: g.cpu_temp != null ? `${Math.round(g.cpu_temp)}<small>°C</small>` : "–", s: "hottest core", alert: g.cpu_temp >= 90 },
+    { l: "Services", v: mons.length ? `${upN}<small>/ ${mons.length}</small>` : "–", s: `${runN} containers running`, alert: mons.length && upN < mons.length },
   ];
-  $("#machines").innerHTML = cards.join("");
+  $("#figs").innerHTML = figs.map((f) => `<div class="fig ${f.alert ? "alert" : ""}"><div class="l">${f.l}</div><div class="v">${f.v}</div><div class="s">${esc(f.s)}</div>${f.sp || ""}</div>`).join("");
 }
 
-function renderChart(d) {
-  const cv = $("#chart"), h = d.history || [];
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = 220;
-  cv.width = W * dpr; cv.height = H * dpr;
-  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
-  ctx.strokeStyle = "rgba(31,74,117,.45)"; ctx.lineWidth = 1;
-  for (let i = 0; i <= 4; i++) { const y = 8 + ((H - 28) * i) / 4; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  if (h.length < 2) { $("#chartFoot").textContent = "collecting samples… (every 15 s, 6 h kept)"; return; }
-  const t0 = h[0].t, t1 = h[h.length - 1].t, span = Math.max(1, t1 - t0);
-  const link = (d.glances && d.glances.link_bps) || Math.max(...h.map((p) => Math.max(p.rx, p.tx)), 1);
-  const x = (t) => ((t - t0) / span) * (W - 2) + 1, y = (v) => 8 + (H - 28) * (1 - Math.min(1, v));
-  const line = (key, color, scale, glow) => {
-    ctx.beginPath(); h.forEach((p, i) => { const px = x(p.t), py = y((p[key] || 0) / scale); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
-    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.shadowColor = color; ctx.shadowBlur = glow ? 8 : 0; ctx.stroke(); ctx.shadowBlur = 0;
-  };
-  const css = getComputedStyle(document.documentElement);
-  line("rx", css.getPropertyValue("--ok"), link, false);
-  line("tx", css.getPropertyValue("--warn"), link, false);
-  line("mem", "#a78bfa", 100, false);
-  line("cpu", css.getPropertyValue("--accent"), 100, true);
-  ctx.fillStyle = "#7f9bb8"; ctx.font = "11px ui-monospace, monospace";
-  ctx.fillText(clock(t0), 2, H - 6); const r = clock(t1); ctx.fillText(r, W - ctx.measureText(r).width - 2, H - 6);
-  const last = h[h.length - 1];
-  $("#chartFoot").textContent = `CPU and RAM in % · network as share of the ${rate(link)} link · now: CPU ${pct(last.cpu)}, RAM ${pct(last.mem)}, ↓ ${rate(last.rx)} ↑ ${rate(last.tx)}`;
+/* ---------- services table ---------- */
+function renderServices(d) {
+  const tb = $("#svc tbody");
+  if (!Array.isArray(d.kuma)) { tb.innerHTML = `<tr><td colspan="4" class="red">Uptime Kuma is unreachable: ${esc(d.kuma && d.kuma.error)}</td></tr>`; return; }
+  let all = 0, up = 0;
+  tb.innerHTML = d.kuma.map((g) => {
+    const ms = g.monitors.slice().sort((a, b) => (a.status === 0 ? -1 : 0) - (b.status === 0 ? -1 : 0));
+    const gu = ms.filter((m) => m.status === 1).length; all += ms.length; up += gu;
+    return `<tr class="grp"><td colspan="4">${esc(g.name)}<span class="note">${gu === ms.length ? `all ${ms.length} up` : `${gu} of ${ms.length} up`}</span></td></tr>` +
+      ms.map((m) => {
+        const cls = m.status === 0 ? "down" : m.status === 1 ? "" : "pending";
+        const label = m.status === 0 ? "Down" : m.status === 1 ? `Up${m.ping != null ? ` · ${m.ping} ms` : ""}` : m.status === 2 ? "Retrying" : "No data";
+        const beats = arr(m.recent).map((s) => `<i class="${s === 0 ? "d" : s === 1 ? "" : "p"}"></i>`).join("");
+        const u = m.uptime24 != null ? `${(m.uptime24 * 100).toFixed(m.uptime24 >= 0.9995 ? 0 : 1)}%` : "–";
+        return `<tr class="${m.status === 0 ? "isdown" : m.status === 1 ? "upr" : ""}" title="${esc(m.msg)}"><td>${esc(m.name)}</td><td><span class="state ${cls}">${esc(label)}</span></td><td class="hide-s"><div class="beats">${beats}</div></td><td class="num">${u}</td></tr>`;
+      }).join("");
+  }).join("");
+  $("#svcNote").textContent = `${up} of ${all} up · Uptime Kuma`;
 }
 
-const PLANNED = [
-  ["Dockmaster", "Containers & updates"], ["Caretaker", "Maintenance"], ["Netwatch", "Network health"], ["Archivist", "Inventory & runbooks"],
-];
+/* ---------- backups, agents, storage ---------- */
+function row(t, r, dtext, bad, extra = "") {
+  return `<div class="row ${bad ? "bad" : ""}"><span class="t">${esc(t)}</span><span class="r">${esc(r)}</span>${dtext ? `<span class="d">${esc(dtext)}</span>` : ""}${extra}</div>`;
+}
+
+function renderBackups(d) {
+  const st = d.state || {}, logs = st.backup_logs || {}, b = st.bertha || {};
+  const het = logs.hetzner, ber = logs.bertha;
+  const lastLine = (l) => arr(l && l.tail).filter((x) => !/^==|^\[/.test(x)).slice(-1)[0] || "";
+  const rows = [];
+  if (het) rows.push(row("Hetzner off-site", `${ago(het.modified)}`, `restic, nightly at 03:00 · ${lastLine(het)}`, Date.now() / 1000 - het.modified > 26 * 3600));
+  rows.push(row("Bertha", b.power_on ? "powered on" : "powered off", `ZFS replication, daily at 12:30${ber ? ` · last log ${ago(ber.modified)}` : ""}${b.power_on ? "" : " · off between runs is normal"}`));
+  for (const r of arr(st.replication)) {
+    const s = r.state === "FINISHED" ? `done ${ago(r.time)}` : r.state === "RUNNING" ? `running, started ${ago(r.time)}` : (r.state || "never run").toLowerCase();
+    rows.push(row(`  ${r.name.replace(/-to-bertha$/, "")} → Bertha`, s, r.error || "", r.state === "ERROR"));
+  }
+  const snaps = arr(st.snapshot_tasks), badSnaps = snaps.filter((t) => t.state === "ERROR");
+  if (snaps.length) rows.push(row("Snapshots", badSnaps.length ? `${badSnaps.length} failing` : `${snaps.length} tasks ok`, snaps.map((t) => `${t.dataset} (keep ${t.lifetime})`).join(", "), badSnaps.length));
+  $("#backups").innerHTML = rows.join("");
+}
 
 function renderAgents(d) {
-  const reps = d.reports || {};
-  const kumaAll = (d.kuma || []).flatMap?.((x) => x.monitors) || [];
-  const down = kumaAll.filter((m) => m.status === 0);
-  let html = `<div class="agent planned" style="opacity:1;cursor:default"><div class="row1"><span class="dot ${down.length ? "crit" : "ok"}"></span><span class="name">Sentinel</span><span class="role">Health · Uptime Kuma</span><span class="when">live</span></div>
-    <div class="head">${down.length ? `${down.length} monitor(s) down: ${esc(down.map((m) => m.name).join(", "))}` : `All ${kumaAll.length} monitors up`}</div></div>`;
-  for (const [key, r] of Object.entries(reps)) {
-    html += `<div class="agent" data-agent="${esc(key)}"><div class="row1"><span class="dot ${esc(r.status)}"></span><span class="name">${esc(r.title || key)}</span>
-      <span class="role">${esc(r.role || "")}</span><span class="when">${ago(r.finished)}</span></div>
-      <div class="head">${esc(r.headline)}</div>
-      <div class="hist">${(r.history || []).map((x) => `<i class="${esc(x.status)}" title="${esc(x.file)}"></i>`).join("")}</div></div>`;
-  }
-  html += PLANNED.map(([n, r]) => `<div class="agent planned"><div class="row1"><span class="dot"></span><span class="name">${n}</span><span class="role">${r}</span><span class="when">planned</span></div></div>`).join("");
-  $("#agents").innerHTML = html;
-  document.querySelectorAll(".agent[data-agent]").forEach((el) => el.addEventListener("click", () => openReport(reps[el.dataset.agent])));
-}
-
-function reportHtml(r) {
-  const f = (r.findings || []).map((x) => `<div class="finding ${esc(x.severity)}"><b class="${esc(x.severity)}">${esc(x.severity.toUpperCase())}</b> ${esc(x.title)}
-    <div class="d">${esc(x.detail)}</div><div class="s">→ ${esc(x.suggestion)}</div></div>`).join("");
-  const cost = r._usage && r._usage.cost_usd != null ? ` · ≈ $${r._usage.cost_usd.toFixed(2)} at API rates (covered by the subscription)` : "";
-  return `<h3><span class="dot ${esc(r.status)}"></span>${esc(r.title)} <span class="sub">${esc(r.role)}</span></h3>
-    <div class="sub">${new Date(r.finished * 1000).toLocaleString()}${cost}</div>
-    <p>${esc(r.summary)}</p>${f}`;
-}
-
-function openReport(r) {
-  const runs = (r.history || []).slice().reverse().map((x) => `<a data-f="${esc(x.file)}" class="${esc(x.status)}">${esc(x.file.slice(0, 13).replace(/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/, "$3/$2 $4:$5"))}</a>`).join("");
-  $("#reportBody").innerHTML = reportHtml(r) + (runs ? `<div class="runs">Earlier runs: ${runs}</div>` : "");
-  $("#reportBody").querySelectorAll(".runs a").forEach((a) => a.addEventListener("click", async () => {
-    const old = await (await fetch(`/api/report/${encodeURIComponent(r.agent)}/${encodeURIComponent(a.dataset.f)}`)).json();
-    $("#reportBody").innerHTML = reportHtml(old) + `<div class="runs"><a id="backLatest">← latest</a></div>`;
-    $("#backLatest").addEventListener("click", () => openReport(r));
-  }));
-  $("#reportDlg").showModal();
-}
-
-function renderServices(d) {
-  if (!Array.isArray(d.kuma)) { $("#services").innerHTML = `<div class="sub crit">Kuma unavailable: ${esc(d.kuma && d.kuma.error)}</div>`; return; }
-  let up = 0, total = 0;
-  $("#services").innerHTML = d.kuma.filter((g) => g.monitors.length).map((g) => `<div class="sgroup"><h4>${esc(g.name)}</h4>` + g.monitors.map((m) => {
-    total++; if (m.status === 1) up++;
-    const cls = m.status === 1 ? "ok" : m.status === 0 ? "crit" : "warn";
-    return `<div class="mon" title="${esc(m.msg)}"><span class="dot ${cls}"></span><span class="n">${esc(m.name.replace(/^Cloudflare /, "CF "))}</span>
-      <span class="beats">${(m.recent || []).map((s) => `<i class="s${s}"></i>`).join("")}</span></div>`;
-  }).join("") + `</div>`).join("");
-  $("#kumaSum").textContent = `${up}/${total} up`;
-}
-
-function renderActivity(d) {
-  const st = d.state || {};
-  const ev = [];
-  for (const n of st.ntfy || []) ev.push({ t: n.time, src: "ntfy", title: n.title || "", msg: (n.message || "").replace(/\*\*|\[|\]\([^)]*\)/g, ""), p: n.priority });
-  for (const a of Array.isArray(st.alerts) ? st.alerts : []) ev.push({ t: a.time, src: `truenas ${a.level.toLowerCase()}`, title: a.text, msg: "", p: a.level === "CRITICAL" ? 5 : a.level === "WARNING" ? 4 : 2 });
-  ev.sort((a, b) => (b.t || 0) - (a.t || 0));
-  $("#activity").innerHTML = ev.slice(0, 80).map((e) => `<div class="ev p${e.p}"><span class="t">${e.t ? new Date(e.t * 1000).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}</span>
-    <span class="src">[${esc(e.src)}]</span> <span class="ti">${esc(e.title)}</span>${e.msg && e.msg !== e.title ? `<div class="msg">${esc(e.msg.slice(0, 300))}</div>` : ""}</div>`).join("") || `<div class="sub">No events in the last 48 h.</div>`;
+  const reps = Object.values(d.reports || {});
+  const html = reps.map((r) => {
+    const fs = arr(r.findings).slice().sort((a, b) => ({ crit: 0, warn: 1, info: 2 }[a.severity] - { crit: 0, warn: 1, info: 2 }[b.severity]));
+    const vlabel = { ok: "All clear", warn: "Review", crit: "Act now" }[r.status] || r.status;
+    const runs = arr(r.history).map((x) => `<i class="${esc(x.status)}" title="${esc(x.file.slice(0, 15))}: ${esc(x.status)}"></i>`).join("");
+    const cost = r._usage && r._usage.cost_usd != null ? `Took ${Math.round((r._usage.duration_ms || 0) / 1000)} s · about $${r._usage.cost_usd.toFixed(2)} at API rates, covered by the subscription` : "";
+    return `<details class="agent" data-a="${esc(r.agent)}" ${openAgents.has(r.agent) ? "open" : ""}>
+      <summary><span class="t">${esc(r.title)}<span>${esc(r.role)}</span></span><span class="r">${ago(r.finished)}</span>
+      <span class="h"><span class="verdict ${esc(r.status)}">${esc(vlabel)}</span>${esc(r.headline)}</span></summary>
+      <div class="findings"><p>${esc(r.summary)}</p>
+      ${fs.map((f) => `<div class="finding ${esc(f.severity)}"><div class="ft"><em>${esc({ crit: "Act now", warn: "Review", info: "Note" }[f.severity] || f.severity)}</em>${esc(f.title)}</div><div class="fd">${esc(f.detail)}</div><div class="fs">${esc(f.suggestion)}</div></div>`).join("")}
+      <div class="runs">Last ${arr(r.history).length} runs ${runs}</div><div class="cost">${esc(cost)}</div></div></details>`;
+  }).join("");
+  $("#agents").innerHTML = (html || `<p class="planned">No reports yet.</p>`) + `<p class="planned">Planned: containers and updates, maintenance, network health, runbooks.</p>`;
+  document.querySelectorAll("details.agent").forEach((el) => el.addEventListener("toggle", () => { el.open ? openAgents.add(el.dataset.a) : openAgents.delete(el.dataset.a); }));
 }
 
 function renderStorage(d) {
   const st = d.state || {};
-  const rows = [`<div class="h">Pools</div>`];
-  for (const p of Array.isArray(st.pools) ? st.pools : []) {
-    const c = lvl(p.used_pct, 80, 90);
-    rows.push(`<span><span class="dot ${p.healthy ? (c || "ok") : "crit"}"></span>${esc(p.name)}</span><div class="bar ${c}" style="height:6px"><i style="width:${p.used_pct}%"></i></div><span class="r">${bytes(p.allocated)} / ${bytes(p.size)} · ${p.used_pct}%</span>`);
+  const rows = arr(st.pools).map((p) => row(p.name, `${size(p.allocated)} of ${size(p.size)}`, `${p.used_pct}% used · ${p.healthy ? "healthy" : esc(p.status)}${p.scrub_errors ? ` · ${p.scrub_errors} scrub errors` : ""}`, !p.healthy || p.used_pct >= 80,
+    `<div class="bar ${p.used_pct >= 80 ? "hot" : ""}"><i style="width:${Number(p.used_pct) || 0}%"></i></div>`));
+  const t = st.disk_temps && !st.disk_temps.error ? Object.entries(st.disk_temps) : [];
+  if (t.length) {
+    const hot = t.filter(([k, v]) => v >= (k.startsWith("nvme") ? 70 : 55));
+    rows.push(row("Disk temperatures", hot.length ? `${hot.length} running hot` : `${Math.round(Math.min(...t.map((x) => x[1])))}–${Math.round(Math.max(...t.map((x) => x[1])))} °C`, t.map(([k, v]) => `${k} ${Math.round(v)}°`).join(" · "), hot.length));
   }
-  rows.push(`<div class="h">Replication to Bertha</div>`);
-  for (const r of Array.isArray(st.replication) ? st.replication : []) {
-    const c = r.state === "FINISHED" ? "ok" : r.state === "RUNNING" ? "warn" : r.state === "ERROR" ? "crit" : "";
-    rows.push(`<span><span class="dot ${c}"></span>${esc(r.name)}</span><span class="sub">${esc(r.state || "–")}${r.error ? " · " + esc(r.error).slice(0, 80) : ""}</span><span class="r">${ago(r.time)}</span>`);
-  }
-  rows.push(`<div class="h">Snapshot tasks</div>`);
-  for (const t of Array.isArray(st.snapshot_tasks) ? st.snapshot_tasks : []) {
-    rows.push(`<span><span class="dot ${t.state === "FINISHED" ? "ok" : t.state === "ERROR" ? "crit" : ""}"></span>${esc(t.dataset)}</span><span class="sub">keep ${esc(t.lifetime)}</span><span class="r">${esc(t.state || "")}</span>`);
-  }
-  const temps = st.disk_temps && !st.disk_temps.error ? Object.entries(st.disk_temps) : [];
-  if (temps.length) {
-    rows.push(`<div class="h">Disk temperatures</div>`);
-    rows.push(`<span class="sub" style="grid-column:1/-1">${temps.map(([k, v]) => `${esc(k)} <b class="${v >= 55 ? "warn" : ""}">${Math.round(v)}°C</b>`).join(" · ")}</span>`);
-  }
-  $("#storage").innerHTML = `<div class="kv">${rows.join("")}</div>`;
+  $("#storage").innerHTML = rows.join("");
 }
 
+/* ---------- containers and activity ---------- */
 function renderContainers(d) {
-  const all = Array.isArray(d.containers) ? d.containers : [];
-  const q = $("#ctFilter").value.trim().toLowerCase();
+  const all = arr(d.containers), q = $("#ctFilter").value.trim().toLowerCase();
   const list = all.filter((c) => !q || c.name.toLowerCase().includes(q) || (c.image || "").toLowerCase().includes(q))
-    .sort((a, b) => (a[ctSort.k] > b[ctSort.k] ? 1 : a[ctSort.k] < b[ctSort.k] ? -1 : 0) * ctSort.dir);
-  $("#containers tbody").innerHTML = list.map((c) => `<tr title="${esc(c.image)}"><td>${esc(c.name)}</td><td class="${c.status === "running" || c.status === "healthy" ? "ok" : "crit"}">${esc(c.status)}</td>
-    <td class="num">${c.cpu.toFixed(1)}%</td><td class="num">${bytes(c.mem)}</td></tr>`).join("");
-  const running = all.filter((c) => c.status === "running" || c.status === "healthy").length;
-  $("#ctSum").textContent = `${running}/${all.length} running`;
+    .sort((a, b) => (a[sort.k] > b[sort.k] ? 1 : a[sort.k] < b[sort.k] ? -1 : 0) * sort.dir);
+  $("#ct tbody").innerHTML = list.map((c) => `<tr title="${esc(c.image)}"><td>${esc(c.name)}</td><td class="${RUNNING.has(c.status) ? "" : "stopped"}">${esc(c.status)}</td><td class="num">${c.cpu.toFixed(1)}%</td><td class="num">${size(c.mem)}</td></tr>`).join("");
+  $("#ctNote").textContent = `${all.filter((c) => RUNNING.has(c.status)).length} of ${all.length} running · busiest first`;
+  document.querySelectorAll("#ct th").forEach((th) => th.dataset.k === sort.k ? th.setAttribute("aria-sort", sort.dir > 0 ? "ascending" : "descending") : th.removeAttribute("aria-sort"));
+}
+
+function renderActivity(d) {
+  const st = d.state || {}, ev = [];
+  const clean = (s) => String(s || "").replace(/\*\*/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  for (const n of arr(st.ntfy)) ev.push({ t: n.time, a: clean(n.title) || clean(n.message).split("\n")[0], m: n.title ? clean(n.message) : "", hi: n.priority >= 4 });
+  for (const a of arr(st.alerts)) ev.push({ t: a.time, a: a.text, m: `TrueNAS ${a.level.toLowerCase()}`, hi: a.level !== "INFO" });
+  ev.sort((x, y) => (y.t || 0) - (x.t || 0));
+  let last = "";
+  $("#activity").innerHTML = ev.slice(0, 80).map((e) => {
+    const day = e.t ? dayName(e.t) : "";
+    const head = day !== last ? `<li class="day">${esc(day)}</li>` : "";
+    last = day;
+    return `${head}<li><time>${e.t ? hm(e.t) : ""}</time><div><div class="a ${e.hi ? "hi" : ""}">${esc(e.a)}</div>${e.m && e.m !== e.a ? `<div class="m">${esc(e.m.slice(0, 260))}</div>` : ""}</div></li>`;
+  }).join("") || `<li><time></time><div class="m">Nothing in the last 48 hours.</div></li>`;
 }
 
 function render() {
-  const d = DATA; if (!d) return;
-  for (const fn of [renderMachines, renderChart, renderAgents, renderServices, renderActivity, renderStorage, renderContainers]) {
-    try { fn(d); } catch (e) { console.error(fn.name, e); }
+  if (!D) return;
+  const list = issues(D);
+  for (const [fn, ...a] of [[renderHead, D, list], [renderFigs, D], [renderServices, D], [renderBackups, D], [renderAgents, D], [renderStorage, D], [renderContainers, D], [renderActivity, D]]) {
+    try { fn(...a); } catch (e) { console.error(fn.name, e); }
   }
-  const age = d.state ? Date.now() / 1000 - d.state.generated_at : 1e9;
-  const f = $("#fresh");
-  f.textContent = `Observed feed · collector ${ago(d.state && d.state.generated_at)} · ${new Date().toLocaleTimeString()}`;
-  f.classList.toggle("stale", age > 900);
 }
 
 async function load() {
   try {
     const r = await fetch("/api/overview", { cache: "no-store" });
-    DATA = await r.json(); render();
-  } catch (e) { $("#fresh").textContent = "offline: retrying"; $("#fresh").classList.add("stale"); }
+    if (!r.ok) throw new Error(r.status);
+    D = await r.json();
+    render();
+  } catch (e) {
+    $("#meta").textContent = `edna · can't reach the Command Center server, retrying (${e.message})`;
+  }
 }
 
-document.querySelectorAll("#containers th").forEach((th) => th.addEventListener("click", () => {
-  const k = th.dataset.k; ctSort = { k, dir: ctSort.k === k ? -ctSort.dir : k === "name" || k === "status" ? 1 : -1 }; render();
+document.querySelectorAll("#ct th").forEach((th) => th.querySelector("button").addEventListener("click", () => {
+  const k = th.dataset.k;
+  sort = { k, dir: sort.k === k ? -sort.dir : (k === "name" || k === "status" ? 1 : -1) };
+  if (D) renderContainers(D);
 }));
-$("#ctFilter").addEventListener("input", () => DATA && renderContainers(DATA));
-window.addEventListener("resize", () => DATA && renderChart(DATA));
-load(); setInterval(load, 15000);
+$("#showall").addEventListener("click", (e) => { const on = document.body.classList.toggle("all"); e.target.textContent = on ? "Show only problems" : "Show every service"; });
+$("#ctFilter").addEventListener("input", () => D && renderContainers(D));
+load();
+setInterval(load, 15000);
+}
