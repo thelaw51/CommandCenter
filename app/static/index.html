@@ -36,7 +36,18 @@
         </table></div>
         <button class="showall" id="showall" type="button">Show every service</button>
       </section>
-      <section aria-labelledby="ctH">
+    </div>
+    <div class="rest">
+    <div class="c2">
+      <section class="o1" aria-labelledby="bkH">
+        <div class="sh"><h2 id="bkH">Backups</h2></div>
+        <div id="backups"></div>
+      </section>
+      <section class="o3" aria-labelledby="stH">
+        <div class="sh"><h2 id="stH">Storage</h2></div>
+        <div id="storage"></div>
+      </section>
+      <section class="o5" aria-labelledby="ctH">
         <div class="sh"><h2 id="ctH">Containers</h2><span class="note" id="ctNote"></span>
           <label class="filter"><span class="vh">Filter containers</span><input id="ctFilter" type="search" placeholder="Filter" autocomplete="off"></label></div>
         <div class="scroll tall"><table class="ct" id="ct">
@@ -45,23 +56,12 @@
         </table></div>
       </section>
     </div>
-    <div class="rest">
-    <div class="c2">
-      <section aria-labelledby="bkH">
-        <div class="sh"><h2 id="bkH">Backups</h2></div>
-        <div id="backups"></div>
-      </section>
-      <section aria-labelledby="stH">
-        <div class="sh"><h2 id="stH">Storage</h2></div>
-        <div id="storage"></div>
-      </section>
-    </div>
     <div class="c3">
-      <section aria-labelledby="agH">
+      <section class="o2" aria-labelledby="agH">
         <div class="sh"><h2 id="agH">Agent reports</h2><span class="note">read-only reviews by Claude</span></div>
         <div id="agents"></div>
       </section>
-      <section aria-labelledby="acH">
+      <section class="o4" aria-labelledby="acH">
         <div class="sh"><h2 id="acH">Recent activity</h2><span class="note">ntfy and TrueNAS, last 48 h</span></div>
         <ol class="activity" id="activity"></ol>
       </section>

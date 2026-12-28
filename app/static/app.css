@@ -81,6 +81,10 @@ a.svcl:hover span { text-decoration: underline; text-underline-offset: 3px; }
 @media (min-width: 900px) {
   .cols { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); column-gap: clamp(28px, 3vw, 48px); }
 }
+@media (max-width: 1499px) {
+  .c2, .c3 { display: contents; }
+  .o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; }
+}
 @media (min-width: 1500px) {
   .cols { grid-template-columns: minmax(0, 1.45fr) minmax(0, 2fr); }
   .rest { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(28px, 3vw, 48px); align-items: start; }
